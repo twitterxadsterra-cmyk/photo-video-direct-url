@@ -78,7 +78,7 @@ async function tgApi(env, method, params) {
 async function detectChannelId(env) {
   if (env.TELEGRAM_CHANNEL_ID) return env.TELEGRAM_CHANNEL_ID;
   if (tgChannelId) return tgChannelId;
-  const data = await tgApi(env, "getUpdates", { allowed_updates: ["channel_post", "my_chat_member"] });
+  const data = await tgApi(env, "getUpdates", {});
   const updates = (data && data.result) || [];
   for (const u of updates) {
     const chat = (u.channel_post && u.channel_post.chat) || (u.my_chat_member && u.my_chat_member.chat);
