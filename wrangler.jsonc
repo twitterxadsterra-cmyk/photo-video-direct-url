@@ -1,0 +1,6 @@
+{
+  "name": "orange-fire-703a",
+  "main": "worker.js",
+  "compatibility_date": "2025-01-01",
+  "workers_dev": true
+}
