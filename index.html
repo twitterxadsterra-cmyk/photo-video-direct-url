@@ -504,7 +504,7 @@ var TYPES={
 };
 var mode="photo";
 var history=loadJSON(LS_HISTORY,[]);
-var queue=[]; var uploading=false; var uid=0;
+var queue=[]; var uploading=0; var uid=0;
 var lastResult=null;
 
 function loadJSON(k,fallback){try{var v=localStorage.getItem(k);return v?JSON.parse(v):fallback}catch(e){return fallback}}
@@ -679,7 +679,7 @@ function renderQueue(){
       :'<span class="qthumb-fallback">'+(q.type==="video"?ICON_VID:ICON_IMG)+'</span>';
     var status,cls="";
     if(q.status==="pending")status="Waiting… • "+fmtSize(q.file.size);
-    else if(q.status==="uploading")status="Uploading… • "+fmtSize(q.file.size);
+    else if(q.status==="uploading")status=(q.stage||"Uploading…")+" • "+fmtSize(q.file.size)+(q.speed?" • "+q.speed:"");
     else if(q.status==="done"){status="Done — direct URL created";cls="ok"}
     else{status=q.error||"Upload failed.";cls="err"}
     var right="";
@@ -689,7 +689,7 @@ function renderQueue(){
     else right='<button class="qbtn" data-copyq="'+q.id+'" type="button">Copy</button>';
     return '<div class="qitem" data-qid="'+q.id+'">'+thumb+
       '<div class="qmeta"><div class="qname">'+esc(q.file.name)+'</div>'+
-      '<div class="qstatus '+cls+'">'+esc(status)+'</div>'+
+      '<div class="qstatus '+cls+'" data-qstatus>'+esc(status)+'</div>'+
       '<div class="bar'+(q.status==="uploading"?" show":"")+'"><i data-qbar style="width:'+q.pct+'%"></i></div></div>'+right+'</div>';
   }).join("");
   list.querySelectorAll("[data-remove]").forEach(function(b){b.addEventListener("click",function(){
@@ -710,8 +710,9 @@ function renderQueue(){
 function paintProgress(q){
   var row=document.querySelector('[data-qid="'+q.id+'"]');
   if(!row){renderQueue();return}
-  var bar=row.querySelector("[data-qbar]"),pct=row.querySelector("[data-qpct]");
+  var bar=row.querySelector("[data-qbar]"),pct=row.querySelector("[data-qpct]"),st=row.querySelector("[data-qstatus]");
   if(bar)bar.style.width=q.pct+"%";
+  if(st)st.textContent=(q.stage||"Uploading…")+" • "+fmtSize(q.file.size)+(q.speed?" • "+q.speed:"");
   if(!pct)return;
   if(q._shown==null)q._shown=0;
   if(q._raf)cancelAnimationFrame(q._raf);
@@ -735,10 +736,15 @@ function friendlyError(status,raw){
 }
 
 function processQueue(){
-  if(uploading||!configured())return;
-  var next=queue.filter(function(q){return q.status==="pending"})[0];
-  if(!next)return;
-  uploading=true;next.status="uploading";next.pct=0;renderQueue();
+  if(!configured())return;
+  while(uploading<3){
+    var next=queue.filter(function(q){return q.status==="pending"})[0];
+    if(!next)return;
+    startUpload(next);
+  }
+}
+function startUpload(next){
+  uploading++;next.status="uploading";next.pct=0;next.stage="Uploading…";next.speed="";next._t0=Date.now();renderQueue();
   var xhr=new XMLHttpRequest();
   xhr.open("POST",workerBase()+"/upload",true);
   xhr.setRequestHeader("Authorization","Bearer "+password);
@@ -747,10 +753,16 @@ function processQueue(){
   xhr.setRequestHeader("X-Provider",window.__provider||"catbox");
   if(next.file.type)xhr.setRequestHeader("Content-Type",next.file.type);
   xhr.upload.onprogress=function(e){
-    if(e.lengthComputable){next.pct=Math.min(99,Math.round(e.loaded/e.total*100));paintProgress(next)}
+    if(e.lengthComputable){
+      next.pct=Math.min(99,Math.round(e.loaded/e.total*100));
+      var secs=(Date.now()-next._t0)/1000;
+      if(secs>0.3){var mbps=e.loaded/secs/1048576;next.speed=mbps.toFixed(2)+" MB/s"}
+      paintProgress(next);
+    }
   };
+  xhr.upload.onload=function(){next.pct=99;next.stage="Processing on server…";next.speed="";paintProgress(next)};
   xhr.onload=function(){
-    uploading=false;
+    uploading--;processQueue();
     if(xhr.status===401||xhr.status===403){
       next.status="pending";next.pct=0;renderQueue();
       showLock("Wrong password");
@@ -770,7 +782,7 @@ function processQueue(){
     renderQueue();processQueue();
   };
   xhr.onerror=function(){
-    uploading=false;next.status="error";
+    uploading--;processQueue();next.status="error";
     next.error=friendlyError(0,"");renderQueue();processQueue();
   };
   xhr.send(next.file);
