@@ -15,7 +15,7 @@ function corsHeaders(env, request) {
   return {
     "Access-Control-Allow-Origin": allowed === "*" ? "*" : origin === allowed ? origin : allowed,
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-File-Name, X-File-Kind",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-File-Name, X-File-Kind, X-Provider",
     "Access-Control-Max-Age": "86400",
   };
 }
@@ -72,7 +72,7 @@ export default {
     if (request.method !== "POST") {
       return json(env, request, 405, { ok: false, error: "Method not allowed." });
     }
-    if (!env.UPLOAD_PASSWORD || !env.IA_ACCESS_KEY || !env.IA_SECRET_KEY) {
+    if (!env.UPLOAD_PASSWORD) {
       return json(env, request, 500, { ok: false, error: "Server is not configured yet." });
     }
     if (!authorized(env, request)) {
@@ -85,6 +85,10 @@ export default {
       return json(env, request, 404, { ok: false, error: "Not found." });
     }
 
+    const provider = request.headers.get("X-Provider") === "archive" ? "archive" : "catbox";
+    if (provider === "archive" && (!env.IA_ACCESS_KEY || !env.IA_SECRET_KEY)) {
+      return json(env, request, 500, { ok: false, error: "Server is not configured yet." });
+    }
     const kind = request.headers.get("X-File-Kind") === "video" ? "video" : "photo";
     const filename = sanitizeFilename(request.headers.get("X-File-Name"), kind);
     const contentType = request.headers.get("Content-Type") || (kind === "video" ? "video/mp4" : "image/jpeg");
@@ -98,6 +102,22 @@ export default {
     if (!body.byteLength) return json(env, request, 400, { ok: false, error: "Empty file." });
     if (body.byteLength > max) {
       return json(env, request, 413, { ok: false, error: kind === "video" ? "Video is larger than 64 MB." : "Photo is larger than 10 MB." });
+    }
+
+    if (provider === "catbox") {
+      const form = new FormData();
+      form.append("reqtype", "fileupload");
+      if (env.CATBOX_USERHASH) form.append("userhash", env.CATBOX_USERHASH);
+      form.append("fileToUpload", new Blob([body], { type: contentType }), filename);
+      let catRes = null;
+      try {
+        catRes = await fetch("https://catbox.moe/user/api.php", { method: "POST", body: form });
+      } catch { catRes = null; }
+      const catText = catRes ? (await catRes.text()).trim() : "";
+      if (!catRes || !catRes.ok || !/^https:\/\/files\.catbox\.moe\//.test(catText)) {
+        return json(env, request, 502, { ok: false, error: "Upload failed. Please try again." });
+      }
+      return json(env, request, 200, { ok: true, url: catText, filename });
     }
 
     const identifier = makeIdentifier();

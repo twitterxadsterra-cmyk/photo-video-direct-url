@@ -73,6 +73,8 @@ button{cursor:pointer}
 .seg{position:relative;display:grid;grid-template-columns:1fr 1fr;background:var(--sky-soft);border-radius:999px;padding:5px;margin:22px 0 20px}
 .seg .thumb{position:absolute;top:5px;bottom:5px;left:5px;width:calc(50% - 5px);background:#fff;border-radius:999px;box-shadow:0 6px 18px rgba(11,90,180,.16);transition:transform .32s cubic-bezier(.4,0,.2,1)}
 .seg.video .thumb{transform:translateX(100%)}
+.seg.archive .thumb{transform:translateX(100%)}
+.provider-label{font-size:13px;font-weight:700;color:var(--muted);margin:0 4px -12px;letter-spacing:.04em;text-transform:uppercase}
 .seg button{position:relative;z-index:1;border:0;background:transparent;min-height:52px;border-radius:999px;font-size:17px;font-weight:700;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:9px;transition:color .25s}
 .seg button svg{width:21px;height:21px}
 .seg button[aria-selected="true"]{color:var(--blue-dark)}
@@ -369,6 +371,13 @@ body.locked .wrap{display:none}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2.5" y="5" width="15" height="14" rx="4"/><path d="m17.5 10.5 4-2.5v8l-4-2.5"/></svg>
         Video <small>Video to URL</small>
       </button>
+    </div>
+
+    <p class="provider-label">Storage</p>
+    <div class="seg" id="segProvider" role="tablist" aria-label="Storage">
+      <span class="thumb" aria-hidden="true"></span>
+      <button type="button" role="tab" id="tabCatbox" aria-selected="true">Catbox <small>Fast link</small></button>
+      <button type="button" role="tab" id="tabArchive" aria-selected="false">Internet Archive <small>Permanent</small></button>
     </div>
 
     <div class="drop" id="drop" role="button" tabindex="0" aria-label="Choose a file to upload">
@@ -725,6 +734,7 @@ function processQueue(){
   xhr.setRequestHeader("Authorization","Bearer "+password);
   xhr.setRequestHeader("X-File-Name",encodeURIComponent(next.file.name));
   xhr.setRequestHeader("X-File-Kind",next.type);
+  xhr.setRequestHeader("X-Provider",window.__provider||"catbox");
   if(next.file.type)xhr.setRequestHeader("Content-Type",next.file.type);
   xhr.upload.onprogress=function(e){
     if(e.lengthComputable){next.pct=Math.min(99,Math.round(e.loaded/e.total*100));paintProgress(next)}
@@ -921,6 +931,15 @@ renderHistory();
 if(password&&configured())hideLock();
 else showLock();
 })();
+</script>
+<script>
+(function(){var p="catbox";window.__provider=p;
+function setP(v){p=v;window.__provider=v;
+document.getElementById("segProvider").classList.toggle("archive",v==="archive");
+document.getElementById("tabCatbox").setAttribute("aria-selected",v==="catbox"?"true":"false");
+document.getElementById("tabArchive").setAttribute("aria-selected",v==="archive"?"true":"false");}
+document.getElementById("tabCatbox").addEventListener("click",function(){setP("catbox")});
+document.getElementById("tabArchive").addEventListener("click",function(){setP("archive")});})();
 </script>
 </body>
 </html>
