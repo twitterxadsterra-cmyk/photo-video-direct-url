@@ -390,10 +390,12 @@ body.locked .wrap{display:none}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         <span id="btnPickText">Choose Photo</span>
       </button>
+      <button class="btn-primary" id="btnFiles" type="button" style="margin-top:10px;background:#fff;color:var(--blue-dark);border:2px solid var(--sky-soft);box-shadow:none"><span>Choose from Files (all formats)</span></button>
       <div class="limits" id="limits"></div>
       <p class="hint">Your permanent direct URL is created as soon as the upload finishes.</p>
     </div>
     <input type="file" id="fileInputPhoto" accept="image/*,.heic,.heif,.webp,.avif,.bmp,.tiff" hidden multiple>
+    <input type="file" id="fileInputAny" accept="*/*" hidden multiple>
     <input type="file" id="fileInputVideo" accept="video/*,.mkv,.avi,.wmv,.flv,.3gp,.3gpp,.mov,.m4v,.webm,.ts,.mts,.mpg,.mpeg" hidden multiple>
 
     <div class="alert amber" id="setupAlert" role="alert">
@@ -487,10 +489,10 @@ try{password=sessionStorage.getItem(SS_PASSWORD)||""}catch(e){}
 
 var TYPES={
   photo:{label:"Photo",maxMB:10,accept:"image/*",formatText:"All common photo formats",
-    exts:["jpg","jpeg","png","webp","gif","bmp","heic","heif","avif","tif","tiff","svg"],
+    exts:["jpg","jpeg","png","webp","gif","bmp","heic","heif","avif","tif","tiff","svg","jfif","pjpeg","pjp","ico","cur","apng","jxl","raw","dng","cr2","nef","orf","sr2"],
     dropTitle:"Drop your photo here",dropText:"Tap anywhere here to choose a photo from your gallery. You can also paste a copied image (Ctrl+V).",pick:"Choose Photo"},
   video:{label:"Video",maxMB:64,accept:"video/*",formatText:"All common video formats",
-    exts:["mp4","mov","webm","m4v","mkv","avi","3gp","3gpp","mpeg","mpg","wmv","flv","ts","mts","m2ts","ogv"],
+    exts:["mp4","mov","webm","m4v","mkv","avi","3gp","3gpp","mpeg","mpg","wmv","flv","ts","mts","m2ts","ogv","f4v","rm","rmvb","vob","asf","divx","xvid","3g2","mxf","wm","qt","amv","mp2","mpe","mpv","svi","viv"],
     dropTitle:"Drop your video here",dropText:"Tap anywhere here to choose a video from your gallery — all your videos will show.",pick:"Choose Video"}
 };
 var mode="photo";
@@ -598,7 +600,8 @@ function openPicker(){
   $(mode==="video"?"fileInputVideo":"fileInputPhoto").click();
 }
 $("btnPick").addEventListener("click",function(e){e.stopPropagation();openPicker()});
-["fileInputPhoto","fileInputVideo"].forEach(function(id){
+$("btnFiles").addEventListener("click",function(e){e.stopPropagation();$("fileInputAny").click()});
+["fileInputPhoto","fileInputVideo","fileInputAny"].forEach(function(id){
   $(id).addEventListener("change",function(){addFiles(this.files);this.value=""});
 });
 var drop=$("drop");
@@ -626,7 +629,7 @@ function validate(file,forMode){
      extension also passes. Only a clearly wrong kind is rejected. */
   var wanted=m==="video"?"video/":"image/";
   if(type.indexOf(wanted)===0)return null;
-  if(t.exts.indexOf(ext)>-1&&(!type||type==="application/octet-stream"))return null;
+  if(ext&&(!type||type==="application/octet-stream"))return null;
   if(t.exts.indexOf(ext)>-1&&type.indexOf(m==="video"?"image/":"video/")!==0)return null;
   return m==="video"
     ?"That does not look like a video. Please choose a video from your gallery."

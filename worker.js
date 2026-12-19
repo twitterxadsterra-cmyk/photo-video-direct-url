@@ -111,11 +111,11 @@ export default {
       form.append("fileToUpload", new Blob([body], { type: contentType }), filename);
       let catRes = null;
       try {
-        catRes = await fetch("https://catbox.moe/user/api.php", { method: "POST", body: form });
+        catRes = await fetch("https://catbox.moe/user/api.php", { method: "POST", body: form, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } });
       } catch { catRes = null; }
       const catText = catRes ? (await catRes.text()).trim() : "";
       if (!catRes || !catRes.ok || !/^https:\/\/files\.catbox\.moe\//.test(catText)) {
-        return json(env, request, 502, { ok: false, error: "Upload failed. Please try again." });
+        return json(env, request, 502, { ok: false, error: "Catbox upload failed: " + (catText.slice(0,120) || ("HTTP " + (catRes ? catRes.status : "no response"))) });
       }
       return json(env, request, 200, { ok: true, url: catText, filename });
     }
