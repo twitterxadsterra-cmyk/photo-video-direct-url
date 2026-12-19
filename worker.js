@@ -177,17 +177,31 @@ export default {
       if (body.byteLength > 20 * 1024 * 1024) return json(env, request, 413, { ok: false, error: "Telegram limit is 20 MB per file." });
       const chatId = await detectChannelId(env);
       if (!chatId) return json(env, request, 502, { ok: false, error: "Telegram channel not found. Post a message in the channel, then try again." });
-      const form = new FormData();
-      form.append("chat_id", chatId);
-      form.append("document", new Blob([body], { type: contentType }), filename);
-      let tgRes = null;
-      try { tgRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`, { method: "POST", body: form }); } catch { tgRes = null; }
-      const tgData = tgRes ? await tgRes.json().catch(() => null) : null;
-      const doc = tgData && tgData.result && tgData.result.document;
-      if (!doc || !doc.file_id) {
-        return json(env, request, 502, { ok: false, error: "Telegram upload failed: " + ((tgData && tgData.description) || "no response") });
+      const isVideo = kind === "video";
+      const method = isVideo ? "sendVideo" : "sendDocument";
+      const field = isVideo ? "video" : "document";
+      let lastError = "no response";
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
+        const form = new FormData();
+        form.append("chat_id", chatId);
+        if (isVideo) form.append("supports_streaming", "true");
+        form.append(field, new Blob([body], { type: contentType }), filename);
+        let tgRes = null;
+        try {
+          tgRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
+            { method: "POST", body: form, signal: AbortSignal.timeout(180000) });
+        } catch (e) { lastError = "network error (" + (e && e.name ? e.name : "fetch failed") + ")"; continue; }
+        const tgText = await tgRes.text().catch(() => "");
+        let tgData = null; try { tgData = JSON.parse(tgText); } catch {}
+        const fileObj = tgData && tgData.result && (tgData.result.video || tgData.result.document);
+        if (fileObj && fileObj.file_id) {
+          return json(env, request, 200, { ok: true, filename, url: `${url.origin}/stream/${encodeURIComponent(fileObj.file_id)}/${encodeURIComponent(filename)}` });
+        }
+        lastError = "HTTP " + tgRes.status + ((tgData && tgData.description) ? " " + tgData.description : tgText ? " " + tgText.slice(0, 100) : "");
+        if (tgRes.status >= 400 && tgRes.status < 500 && tgRes.status !== 429) break;
       }
-      return json(env, request, 200, { ok: true, filename, url: `${url.origin}/stream/${encodeURIComponent(doc.file_id)}/${encodeURIComponent(filename)}` });
+      return json(env, request, 502, { ok: false, error: "Telegram upload failed: " + lastError });
     }
 
     if (provider === "catbox") {
