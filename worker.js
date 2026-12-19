@@ -14,7 +14,7 @@ function corsHeaders(env, request) {
   const allowed = env.ALLOWED_ORIGIN || "*";
   return {
     "Access-Control-Allow-Origin": allowed === "*" ? "*" : origin === allowed ? origin : allowed,
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type, X-File-Name, X-File-Kind, X-Provider",
     "Access-Control-Max-Age": "86400",
   };
@@ -62,12 +62,79 @@ function makeIdentifier() {
   return `pvdu-${Date.now().toString(36)}-${suffix}`;
 }
 
+
+const tgFileCache = new Map();
+let tgChannelId = null;
+
+async function tgApi(env, method, params) {
+  const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params || {}),
+  });
+  return res.json().catch(() => null);
+}
+
+async function detectChannelId(env) {
+  if (env.TELEGRAM_CHANNEL_ID) return env.TELEGRAM_CHANNEL_ID;
+  if (tgChannelId) return tgChannelId;
+  const data = await tgApi(env, "getUpdates", { allowed_updates: ["channel_post", "my_chat_member"] });
+  const updates = (data && data.result) || [];
+  for (const u of updates) {
+    const chat = (u.channel_post && u.channel_post.chat) || (u.my_chat_member && u.my_chat_member.chat);
+    if (chat && chat.type === "channel") { tgChannelId = String(chat.id); return tgChannelId; }
+  }
+  return null;
+}
+
+const MIME = { mp4:"video/mp4", webm:"video/webm", mov:"video/quicktime", mkv:"video/x-matroska", jpg:"image/jpeg", jpeg:"image/jpeg", png:"image/png", gif:"image/gif", webp:"image/webp" };
+
+async function streamTelegram(env, request, url) {
+  if (!env.TELEGRAM_BOT_TOKEN) return new Response("Not configured", { status: 500 });
+  const parts = url.pathname.split("/").filter(Boolean);
+  const fileId = decodeURIComponent(parts[1] || "");
+  const filename = decodeURIComponent(parts[2] || "file.mp4");
+  if (!fileId) return new Response("Not found", { status: 404 });
+  let filePath = tgFileCache.get(fileId);
+  if (!filePath) {
+    const data = await tgApi(env, "getFile", { file_id: fileId });
+    filePath = data && data.result && data.result.file_path;
+    if (!filePath) return new Response("File not available", { status: 404 });
+    tgFileCache.set(fileId, filePath);
+    setTimeout(() => tgFileCache.delete(fileId), 50 * 60 * 1000);
+  }
+  const headers = {};
+  const range = request.headers.get("Range");
+  if (range) headers["Range"] = range;
+  let res = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { headers });
+  if (res.status === 404) {
+    tgFileCache.delete(fileId);
+    const data = await tgApi(env, "getFile", { file_id: fileId });
+    const fp2 = data && data.result && data.result.file_path;
+    if (!fp2) return new Response("File not available", { status: 404 });
+    tgFileCache.set(fileId, fp2);
+    res = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${fp2}`, { headers });
+  }
+  const ext = filename.split(".").pop().toLowerCase();
+  const out = new Headers();
+  out.set("Content-Type", MIME[ext] || res.headers.get("Content-Type") || "application/octet-stream");
+  out.set("Accept-Ranges", "bytes");
+  out.set("Cache-Control", "public, max-age=86400");
+  for (const h of ["Content-Length", "Content-Range"]) {
+    const v = res.headers.get(h); if (v) out.set(h, v);
+  }
+  return new Response(res.body, { status: res.status, headers: out });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders(env, request) });
+    }
+    if (url.pathname.startsWith("/stream/") && (request.method === "GET" || request.method === "HEAD")) {
+      return streamTelegram(env, request, url);
     }
     if (request.method !== "POST") {
       return json(env, request, 405, { ok: false, error: "Method not allowed." });
@@ -85,7 +152,8 @@ export default {
       return json(env, request, 404, { ok: false, error: "Not found." });
     }
 
-    const provider = request.headers.get("X-Provider") === "archive" ? "archive" : "catbox";
+    const rawProvider = request.headers.get("X-Provider");
+    const provider = rawProvider === "archive" ? "archive" : rawProvider === "telegram" ? "telegram" : "catbox";
     if (provider === "archive" && (!env.IA_ACCESS_KEY || !env.IA_SECRET_KEY)) {
       return json(env, request, 500, { ok: false, error: "Server is not configured yet." });
     }
@@ -102,6 +170,24 @@ export default {
     if (!body.byteLength) return json(env, request, 400, { ok: false, error: "Empty file." });
     if (body.byteLength > max) {
       return json(env, request, 413, { ok: false, error: kind === "video" ? "Video is larger than 64 MB." : "Photo is larger than 10 MB." });
+    }
+
+    if (provider === "telegram") {
+      if (!env.TELEGRAM_BOT_TOKEN) return json(env, request, 500, { ok: false, error: "Telegram is not configured yet." });
+      if (body.byteLength > 20 * 1024 * 1024) return json(env, request, 413, { ok: false, error: "Telegram limit is 20 MB per file." });
+      const chatId = await detectChannelId(env);
+      if (!chatId) return json(env, request, 502, { ok: false, error: "Telegram channel not found. Post a message in the channel, then try again." });
+      const form = new FormData();
+      form.append("chat_id", chatId);
+      form.append("document", new Blob([body], { type: contentType }), filename);
+      let tgRes = null;
+      try { tgRes = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`, { method: "POST", body: form }); } catch { tgRes = null; }
+      const tgData = tgRes ? await tgRes.json().catch(() => null) : null;
+      const doc = tgData && tgData.result && tgData.result.document;
+      if (!doc || !doc.file_id) {
+        return json(env, request, 502, { ok: false, error: "Telegram upload failed: " + ((tgData && tgData.description) || "no response") });
+      }
+      return json(env, request, 200, { ok: true, filename, url: `${url.origin}/stream/${encodeURIComponent(doc.file_id)}/${encodeURIComponent(filename)}` });
     }
 
     if (provider === "catbox") {
